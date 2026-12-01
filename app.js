@@ -5,71 +5,13 @@ const CONFIG = {
 };
 
 
-// Monetag Telegram Mini App integration. Wallet rewards are credited only
-// after a valued impression is confirmed by Monetag's server-side postback.
-let monetagConfig = null;
-let monetagSdkPromise = null;
-let monetagCampaigns = [];
+// Rewarded ads are paused while the app switches to Adsun.
+let adsunRewardBlockId = "";
 let dailyRewardCampaignId = null;
-async function loadMonetagConfig() {
-  const { data, error } = await supabaseClient.rpc("get_monetag_public_config");
-  if (error || !data) { monetagConfig = null; return null; }
-  monetagConfig = data; return data;
+async function showAdsunRewardedAd() {
+  if (!adsunRewardBlockId) throw new Error("Adsun Reward block is not configured yet.");
+  throw new Error("A new Adsun integration is being prepared.");
 }
-async function loadMonetagSdk(config) {
-  const zoneId = String(config?.sdk_zone_id || "12359221").trim();
-  const scriptUrl = String(config?.sdk_script_url || "https://libtl.com/sdk.js").trim();
-  if (!/^\d{1,20}$/.test(zoneId) || !scriptUrl) throw new Error("Monetag's main SDK zone is not configured yet.");
-  const showName = "show_" + zoneId;
-  if (typeof window[showName] === "function") return window[showName];
-  if (monetagSdkPromise) return monetagSdkPromise;
-  monetagSdkPromise = new Promise((resolve, reject) => {
-    let parsed;
-    try { parsed = new URL(scriptUrl); } catch (_) { reject(new Error("Monetag SDK URL is invalid.")); return; }
-    if (parsed.protocol !== "https:" || !parsed.pathname.endsWith("/sdk.js")) { reject(new Error("Use the exact HTTPS SDK URL from your Monetag publisher account.")); return; }
-    const script = document.createElement("script");
-    script.src = scriptUrl; script.async = true;
-    script.dataset.zone = zoneId; script.dataset.sdk = showName;
-    script.onload = () => typeof window[showName] === "function" ? resolve(window[showName]) : reject(new Error("Monetag SDK loaded, but its show function was not found. Check the zone ID and generated tag."));
-    script.onerror = () => reject(new Error("Monetag SDK could not be loaded."));
-    document.head.appendChild(script);
-  }).catch(error => { monetagSdkPromise = null; throw error; });
-  return monetagSdkPromise;
-}
-async function waitForMonetagReward(ymid) {
-  for (let i = 0; i < 10; i++) {
-    await new Promise(resolve => setTimeout(resolve, 2000));
-    const { data, error } = await supabaseClient.rpc("get_monetag_attempt_status", { p_ymid: ymid });
-    if (error || !data?.success) continue;
-    if (data.status === "credited") { await loadWallet(); await loadMonetagCampaigns(); return true; }
-    if (data.status === "rejected") { await loadMonetagCampaigns(); return false; }
-  }
-  return null;
-}
-async function showMonetagRewardedAd(campaignId, requestVar = "task_reward") {
-  const config = monetagConfig || await loadMonetagConfig();
-  if (!config || config.provider_key !== "monetag" || config.connection_status !== "connected") throw new Error("Monetag is not connected yet. Please try again later.");
-  const showAd = await loadMonetagSdk(config);
-  const { data: attempt, error: attemptError } = await supabaseClient.rpc("create_monetag_ad_attempt", { p_campaign_id: campaignId });
-  if (attemptError) throw attemptError;
-  if (!attempt?.success || !attempt.ymid) throw new Error(attempt?.message || "A new ad attempt could not be created.");
-  const ymid = attempt.ymid;
-  try {
-    try { await showAd({ type: "preload", ymid, requestVar }); } catch (_) {}
-    await showAd({ type: "end", ymid, requestVar });
-  } catch (_) {
-    await supabaseClient.rpc("cancel_monetag_ad_attempt", { p_ymid: ymid });
-    throw new Error("The ad could not be completed. No reward was added.");
-  }
-  toast("Ad session finished. Waiting for Monetag's server verification…");
-  const result = await waitForMonetagReward(ymid);
-  if (result === true) { toast("Your verified reward has been added to your wallet."); return true; }
-  if (result === false) { toast("Monetag did not approve this ad for a reward."); return false; }
-  toast("Verification is still pending. Your wallet will update after Monetag confirms the paid impression.");
-  return null;
-}
-window.NairaTaskMonetag = Object.freeze({ showRewardedAd: showMonetagRewardedAd });
-
 const $ = (id) => document.getElementById(id);
 const supabaseClient = window.supabase.createClient(CONFIG.supabaseUrl, CONFIG.supabaseKey);
 const headers = {
@@ -358,84 +300,37 @@ $("applyReferral").addEventListener("click", async () => {
   }
 });
 
-async function loadMonetagCampaigns() {
+async function loadAdRewardPlaceholders() {
   const root = $("rewardedAdTasks");
   if (!root) return;
-  const config = await loadMonetagConfig();
-  if (!config || config.connection_status !== "connected") {
-    root.textContent = "Rewarded ad tasks will appear here when Monetag is connected.";
-    dailyRewardCampaignId = null;
-    $("dailyRewardButton").disabled = true;
-    $("dailyRewardButton").textContent = "Daily reward unavailable";
-    return;
-  }
-  const { data, error } = await supabaseClient.rpc("get_monetag_campaigns");
-  if (error) {
-    root.textContent = "Rewarded ads are temporarily unavailable.";
-    dailyRewardCampaignId = null;
-    $("dailyRewardButton").disabled = true;
-    return;
-  }
-  monetagCampaigns = Array.isArray(data) ? data : [];
-  const daily = monetagCampaigns.find(c => c.campaign_type === "daily_reward");
-  dailyRewardCampaignId = daily?.id || null;
-  if (!daily) { $("dailyRewardButton").disabled = true; $("dailyRewardButton").textContent = "Daily reward unavailable"; }
-  else if (Number(daily.completed_today || 0) >= Number(daily.daily_limit || 1)) { $("dailyRewardButton").disabled = true; $("dailyRewardButton").textContent = "Already claimed today"; }
-  else { $("dailyRewardButton").disabled = false; $("dailyRewardButton").textContent = "Watch ad to claim ₦20"; }
-
-  const taskCampaign = monetagCampaigns.find(c => c.campaign_type === "task");
+  dailyRewardCampaignId = null;
+  $("dailyRewardButton").disabled = true;
+  $("dailyRewardButton").textContent = "Adsun setup pending";
   root.replaceChildren();
-  if (!taskCampaign) {
-    const empty = document.createElement("div");
-    empty.className = "empty-state";
-    empty.textContent = "No rewarded ad tasks are active right now.";
-    root.append(empty);
-    return;
-  }
-
-  const completed = Math.min(5, Math.max(0, Number(taskCampaign.completed_today || 0)));
-  const limit = Math.min(5, Math.max(1, Number(taskCampaign.daily_limit || 5)));
-  const reward = (Number(taskCampaign.reward_kobo || 0) / 100).toLocaleString("en-NG");
   const stack = document.createElement("div");
   stack.className = "rewarded-task-stack";
   const heading = document.createElement("div");
   heading.className = "rewarded-task-progress";
-  heading.textContent = completed + " of " + limit + " ad tasks completed today";
+  heading.textContent = "Rewarded ads are paused while we switch to Adsun.";
   stack.append(heading);
-
-  for (let i = 0; i < limit; i++) {
-    const isDone = i < completed;
-    const isNext = i === completed;
+  for (let i = 1; i <= 5; i++) {
     const card = document.createElement("article");
-    card.className = "task-card rewarded-task-card" + (isDone ? " is-done" : isNext ? " is-next" : " is-locked");
+    card.className = "task-card rewarded-task-card is-locked";
     const icon = document.createElement("div");
     icon.className = "task-icon rewarded-task-icon";
-    icon.textContent = isDone ? "✓" : String(i + 1);
+    icon.textContent = String(i);
     const info = document.createElement("div");
     info.className = "task-info";
     const title = document.createElement("b");
-    title.textContent = "Ad task " + (i + 1);
+    title.textContent = "Ad task " + i;
     const description = document.createElement("p");
-    description.textContent = isDone ? "Reward confirmed for today." : isNext ? "Watch one rewarded ad to earn ₦" + reward + "." : "Complete the previous ad task to unlock this one.";
+    description.textContent = "Temporarily paused for the Adsun setup.";
     info.append(title, description);
     const action = document.createElement("button");
     action.className = "primary-button rewarded-task-action";
     action.type = "button";
-    action.textContent = isDone ? "Done ✓" : isNext ? "Watch · ₦" + reward : "Locked";
-    action.disabled = !isNext;
-    if (isNext) {
-      action.addEventListener("click", async () => {
-        action.disabled = true;
-        action.textContent = "Loading…";
-        try {
-          await showMonetagRewardedAd(taskCampaign.id, "task_reward");
-        } catch (error) {
-          toast(error.message || "The ad could not be started.");
-        } finally {
-          await loadMonetagCampaigns();
-        }
-      });
-    }
+    action.textContent = "Paused";
+    action.disabled = true;
     card.append(icon, info, action);
     stack.append(card);
   }
@@ -533,7 +428,7 @@ function showPage(page){
   document.querySelectorAll(".nav-item").forEach(el=>el.classList.toggle("active",el.dataset.page===target));
   window.scrollTo({top:0,behavior:"smooth"});
   if(target==="invite") loadReferralSummary();
-  if(target==="tasks") loadMonetagCampaigns();
+  if(target==="tasks") loadAdRewardPlaceholders();
   if(target==="wallet"){loadWallet();loadSavedBankDetails();loadEarningsSummary();}
 }
 document.querySelectorAll("[data-page]").forEach(button=>{
@@ -597,9 +492,9 @@ $("dailyRewardButton").addEventListener("click", async () => {
   const button = $("dailyRewardButton");
   if (!dailyRewardCampaignId) { toast("The daily rewarded ad is not available right now."); return; }
   button.disabled = true; button.textContent = "Loading ad…";
-  try { await showMonetagRewardedAd(dailyRewardCampaignId, "daily_checkin"); }
+  try { await showAdsunRewardedAd(); }
   catch (error) { toast(error.message || "The daily ad could not be started."); }
-  finally { await loadMonetagCampaigns(); }
+  finally { await loadAdRewardPlaceholders(); }
 });
 $("promoButton").addEventListener("click", async () => {
   const button = $("promoButton");
@@ -649,7 +544,7 @@ $("promoInput").addEventListener("input", (event) => {
 
   await verifyTelegram();
   await loadTasks();
-  await loadMonetagCampaigns();
+  await loadAdRewardPlaceholders();
   await loadReferralSummary();
   $("walletBalanceAmount").textContent=$("balanceAmount").textContent;
   $("walletBalanceNote").textContent=$("balanceNote").textContent;
