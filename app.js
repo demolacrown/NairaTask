@@ -5,12 +5,35 @@ const CONFIG = {
 };
 
 
-// Rewarded ads are paused while the app switches to Adsun.
-let adsunRewardBlockId = "";
-let dailyRewardCampaignId = null;
-async function showAdsunRewardedAd() {
-  if (!adsunRewardBlockId) throw new Error("Adsun Reward block is not configured yet.");
-  throw new Error("A new Adsun integration is being prepared.");
+// Adsun Reward integration. Wallet credits are granted only by the verified server callback.
+const adsunRewardBlockId = "50411";
+const taskRewardCampaignId = "e938627b-e6bb-4cd7-b335-fe4657241d64";
+let dailyRewardCampaignId = "ab3a0d5e-c95d-4152-ba10-a65981c13e28";
+let adsunController = null;
+let adsunRewardListenerAdded = false;
+async function showAdsunRewardedAd(campaignId) {
+  const { data: userResult } = await supabaseClient.auth.getUser();
+  if (!userResult?.user) throw new Error("Open NairaTask through Telegram and sign in first.");
+  const { data: attempt, error: attemptError } = await supabaseClient.rpc("create_adsun_ad_attempt", {
+    p_campaign_id: campaignId
+  });
+  if (attemptError) throw attemptError;
+  if (!attempt?.success) throw new Error(attempt?.message || "An ad is not available right now.");
+  if (!window.Adsun || typeof window.Adsun.init !== "function") throw new Error("Ad service is still loading. Please try again.");
+  if (!adsunController) adsunController = window.Adsun.init({ blockId: adsunRewardBlockId });
+  if (!adsunRewardListenerAdded && typeof adsunController.addEventListener === "function") {
+    adsunController.addEventListener("onReward", () => { loadWallet(); });
+    adsunRewardListenerAdded = true;
+  }
+  const result = await adsunController.show();
+  if (!result?.done) throw new Error(result?.description || "The ad was not completed.");
+  toast("Ad completed. Verifying your reward securely…");
+  // The browser never credits the wallet. Wait briefly for Adsun's server callback.
+  for (let i = 0; i < 8; i++) {
+    await new Promise(resolve => setTimeout(resolve, 1500));
+    await loadWallet();
+  }
+  return result;
 }
 const $ = (id) => document.getElementById(id);
 const supabaseClient = window.supabase.createClient(CONFIG.supabaseUrl, CONFIG.supabaseKey);
@@ -303,35 +326,52 @@ $("applyReferral").addEventListener("click", async () => {
 async function loadAdRewardPlaceholders() {
   const root = $("rewardedAdTasks");
   if (!root) return;
-  dailyRewardCampaignId = null;
-  $("dailyRewardButton").disabled = true;
-  $("dailyRewardButton").textContent = "Adsun setup pending";
+  const dailyButton = $("dailyRewardButton");
+  if (dailyButton) {
+    dailyButton.disabled = false;
+    dailyButton.textContent = "Watch ad · Claim ₦20";
+  }
   root.replaceChildren();
   const stack = document.createElement("div");
   stack.className = "rewarded-task-stack";
   const heading = document.createElement("div");
   heading.className = "rewarded-task-progress";
-  heading.textContent = "Rewarded ads are paused while we switch to Adsun.";
+  heading.textContent = "Watch up to 5 verified ads daily · Earn ₦50 per completed ad.";
   stack.append(heading);
   for (let i = 1; i <= 5; i++) {
     const card = document.createElement("article");
-    card.className = "task-card rewarded-task-card is-locked";
+    card.className = "task-card rewarded-task-card";
     const icon = document.createElement("div");
     icon.className = "task-icon rewarded-task-icon";
     icon.textContent = String(i);
     const info = document.createElement("div");
     info.className = "task-info";
     const title = document.createElement("b");
-    title.textContent = "Ad task " + i;
+    title.textContent = "Watch & earn · Ad " + i;
     const description = document.createElement("p");
-    description.textContent = "Temporarily paused for the Adsun setup.";
+    description.textContent = "Watch one complete rewarded ad to earn ₦50.";
     info.append(title, description);
+    const reward = document.createElement("span");
+    reward.className = "task-reward";
+    reward.textContent = "₦50";
     const action = document.createElement("button");
     action.className = "primary-button rewarded-task-action";
     action.type = "button";
-    action.textContent = "Paused";
-    action.disabled = true;
-    card.append(icon, info, action);
+    action.textContent = "Watch ad";
+    action.addEventListener("click", async () => {
+      action.disabled = true;
+      action.textContent = "Loading…";
+      try {
+        await showAdsunRewardedAd(taskRewardCampaignId);
+      } catch (error) {
+        toast(error.message || "The ad could not be started.");
+      } finally {
+        action.disabled = false;
+        action.textContent = "Watch ad";
+        await loadWallet();
+      }
+    });
+    card.append(icon, info, reward, action);
     stack.append(card);
   }
   root.append(stack);
@@ -491,10 +531,17 @@ $("bankDetailsForm").addEventListener("submit",async event=>{
 $("dailyRewardButton").addEventListener("click", async () => {
   const button = $("dailyRewardButton");
   if (!dailyRewardCampaignId) { toast("The daily rewarded ad is not available right now."); return; }
-  button.disabled = true; button.textContent = "Loading ad…";
-  try { await showAdsunRewardedAd(); }
-  catch (error) { toast(error.message || "The daily ad could not be started."); }
-  finally { await loadAdRewardPlaceholders(); }
+  button.disabled = true;
+  button.textContent = "Loading ad…";
+  try {
+    await showAdsunRewardedAd(dailyRewardCampaignId);
+    toast("Daily ad completed. Your ₦20 reward will appear after server verification.");
+  } catch (error) {
+    toast(error.message || "The daily ad could not be started.");
+  } finally {
+    button.disabled = false;
+    button.textContent = "Watch ad · Claim ₦20";
+  }
 });
 $("promoButton").addEventListener("click", async () => {
   const button = $("promoButton");
