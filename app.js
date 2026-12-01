@@ -14,26 +14,46 @@ let adsunRewardListenerAdded = false;
 async function showAdsunRewardedAd(campaignId) {
   const { data: userResult } = await supabaseClient.auth.getUser();
   if (!userResult?.user) throw new Error("Open NairaTask through Telegram and sign in first.");
+  const { data: beforeProgress } = campaignId === taskRewardCampaignId
+    ? await supabaseClient.rpc("get_my_adsun_daily_progress")
+    : { data: null };
+  const beforeCount = Number(beforeProgress?.completed || 0);
   const { data: attempt, error: attemptError } = await supabaseClient.rpc("create_adsun_ad_attempt", {
     p_campaign_id: campaignId
   });
   if (attemptError) throw attemptError;
   if (!attempt?.success) throw new Error(attempt?.message || "An ad is not available right now.");
   if (!window.Adsun || typeof window.Adsun.init !== "function") throw new Error("Ad service is still loading. Please try again.");
-  if (!adsunController) adsunController = window.Adsun.init({ blockId: adsunRewardBlockId });
-  if (!adsunRewardListenerAdded && typeof adsunController.addEventListener === "function") {
-    adsunController.addEventListener("onReward", () => { loadWallet(); });
-    adsunRewardListenerAdded = true;
+
+  try {
+    adsunController = window.Adsun.init({ blockId: adsunRewardBlockId });
+    if (typeof adsunController.addEventListener === "function") {
+      adsunController.addEventListener("onReward", () => { loadWallet(); });
+    }
+    const result = await adsunController.show();
+    if (!result?.done) throw new Error(result?.description || "The ad was not completed.");
+    toast("Ad completed. Verifying your reward…");
+
+    // Wait for Adsun's server-to-server callback; never credit from the browser.
+    for (let i = 0; i < 12; i++) {
+      await new Promise(resolve => setTimeout(resolve, 1000));
+      await loadWallet();
+      if (campaignId === taskRewardCampaignId) {
+        const { data: progress } = await supabaseClient.rpc("get_my_adsun_daily_progress");
+        if (Number(progress?.completed || 0) > beforeCount) {
+          await loadAdRewardPlaceholders();
+          return result;
+        }
+      }
+    }
+    if (campaignId === taskRewardCampaignId) await loadAdRewardPlaceholders();
+    throw new Error("Your ad finished, but the reward is still being verified. Please wait a moment before trying again.");
+  } finally {
+    // Adsun keeps a controller instance per block. Destroy its overlay after each view
+    // so the next ad starts cleanly instead of leaving the previous view on screen.
+    try { adsunController?.destroy?.(); } catch (_) {}
+    adsunController = null;
   }
-  const result = await adsunController.show();
-  if (!result?.done) throw new Error(result?.description || "The ad was not completed.");
-  toast("Ad completed. Verifying your reward securely…");
-  // The browser never credits the wallet. Wait briefly for Adsun's server callback.
-  for (let i = 0; i < 8; i++) {
-    await new Promise(resolve => setTimeout(resolve, 1500));
-    await loadWallet();
-  }
-  return result;
 }
 const $ = (id) => document.getElementById(id);
 const supabaseClient = window.supabase.createClient(CONFIG.supabaseUrl, CONFIG.supabaseKey);
@@ -332,24 +352,48 @@ async function loadAdRewardPlaceholders() {
     dailyButton.textContent = "Watch ad · Claim ₦20";
   }
   root.replaceChildren();
+
+  const { data: progress, error } = await supabaseClient.rpc("get_my_adsun_daily_progress");
+  if (error || !progress?.success) {
+    const notice = document.createElement("p");
+    notice.className = "inline-notice";
+    notice.textContent = "Sign in through Telegram to view your daily ad progress.";
+    root.append(notice);
+    return;
+  }
+
+  const completed = Math.min(5, Math.max(0, Number(progress.completed || 0)));
+  const remaining = Math.max(0, 5 - completed);
   const stack = document.createElement("div");
   stack.className = "rewarded-task-stack";
+
   const heading = document.createElement("div");
   heading.className = "rewarded-task-progress";
-  heading.textContent = "Watch up to 5 verified ads daily · Earn ₦50 per completed ad.";
+  heading.textContent = completed + " of 5 ads completed today · " + remaining + " remaining · ₦50 per ad.";
   stack.append(heading);
-  for (let i = 1; i <= 5; i++) {
+
+  if (remaining === 0) {
+    const done = document.createElement("p");
+    done.className = "inline-notice";
+    done.textContent = "You've completed all 5 rewarded ads for today. Your next set is available tomorrow.";
+    stack.append(done);
+    root.append(stack);
+    return;
+  }
+
+  for (let i = 1; i <= remaining; i++) {
+    const adNumber = completed + i;
     const card = document.createElement("article");
     card.className = "task-card rewarded-task-card";
     const icon = document.createElement("div");
     icon.className = "task-icon rewarded-task-icon";
-    icon.textContent = String(i);
+    icon.textContent = String(adNumber);
     const info = document.createElement("div");
     info.className = "task-info";
     const title = document.createElement("b");
-    title.textContent = "Watch & earn · Ad " + i;
+    title.textContent = "Watch & earn · Ad " + adNumber;
     const description = document.createElement("p");
-    description.textContent = "Watch one complete rewarded ad to earn ₦50.";
+    description.textContent = "Complete one rewarded ad to earn ₦50.";
     info.append(title, description);
     const reward = document.createElement("span");
     reward.className = "task-reward";
@@ -363,12 +407,12 @@ async function loadAdRewardPlaceholders() {
       action.textContent = "Loading…";
       try {
         await showAdsunRewardedAd(taskRewardCampaignId);
+        toast("₦50 verified. " + Math.max(0, 4 - completed) + " ad(s) left after this one.");
       } catch (error) {
         toast(error.message || "The ad could not be started.");
       } finally {
-        action.disabled = false;
-        action.textContent = "Watch ad";
         await loadWallet();
+        await loadAdRewardPlaceholders();
       }
     });
     card.append(icon, info, reward, action);
@@ -376,6 +420,7 @@ async function loadAdRewardPlaceholders() {
   }
   root.append(stack);
 }
+
 function renderEmptyTasks(message) {
   const target = $("taskList");
   const empty = document.createElement("div");
