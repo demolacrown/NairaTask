@@ -5,55 +5,59 @@ const CONFIG = {
 };
 
 
-// Adsun Reward integration. Wallet credits are granted only by the verified server callback.
+// Adsun Reward integration. Initialize once and reuse the controller.
 const adsunRewardBlockId = "50411";
 const taskRewardCampaignId = "e938627b-e6bb-4cd7-b335-fe4657241d64";
 let dailyRewardCampaignId = "ab3a0d5e-c95d-4152-ba10-a65981c13e28";
 let adsunController = null;
-let adsunRewardListenerAdded = false;
-async function showAdsunRewardedAd(campaignId) {
-  const { data: userResult } = await supabaseClient.auth.getUser();
-  if (!userResult?.user) throw new Error("Open NairaTask through Telegram and sign in first.");
-  const { data: beforeProgress } = campaignId === taskRewardCampaignId
-    ? await supabaseClient.rpc("get_my_adsun_daily_progress")
-    : { data: null };
-  const beforeCount = Number(beforeProgress?.completed || 0);
-  const { data: attempt, error: attemptError } = await supabaseClient.rpc("create_adsun_ad_attempt", {
-    p_campaign_id: campaignId
+let activeAdCampaignId = null;
+let adsunEventsBound = false;
+
+function setAdStatus(message, kind = "info") {
+  ["adTaskStatus", "dailyRewardStatus"].forEach(id => {
+    const node = document.getElementById(id);
+    if (node) {
+      node.textContent = message || "";
+      node.dataset.state = kind;
+      node.hidden = !message;
+    }
   });
-  if (attemptError) throw attemptError;
-  if (!attempt?.success) throw new Error(attempt?.message || "An ad is not available right now.");
-  if (!window.Adsun || typeof window.Adsun.init !== "function") throw new Error("Ad service is still loading. Please try again.");
+}
 
-  try {
-    adsunController = window.Adsun.init({ blockId: adsunRewardBlockId });
-    if (typeof adsunController.addEventListener === "function") {
-      adsunController.addEventListener("onReward", () => { loadWallet(); });
-    }
-    const result = await adsunController.show();
-    if (!result?.done) throw new Error(result?.description || "The ad was not completed.");
-    toast("Ad completed. Verifying your reward…");
-
-    // Wait for Adsun's server-to-server callback; never credit from the browser.
-    for (let i = 0; i < 12; i++) {
-      await new Promise(resolve => setTimeout(resolve, 1000));
-      await loadWallet();
-      if (campaignId === taskRewardCampaignId) {
-        const { data: progress } = await supabaseClient.rpc("get_my_adsun_daily_progress");
-        if (Number(progress?.completed || 0) > beforeCount) {
-          await loadAdRewardPlaceholders();
-          return result;
-        }
-      }
-    }
-    if (campaignId === taskRewardCampaignId) await loadAdRewardPlaceholders();
-    throw new Error("Your ad finished, but the reward is still being verified. Please wait a moment before trying again.");
-  } finally {
-    // Adsun keeps a controller instance per block. Destroy its overlay after each view
-    // so the next ad starts cleanly instead of leaving the previous view on screen.
-    try { adsunController?.destroy?.(); } catch (_) {}
-    adsunController = null;
+function initAdsunController() {
+  if (adsunController) return adsunController;
+  if (!window.Adsun || typeof window.Adsun.init !== "function") return null;
+  adsunController = window.Adsun.init({ blockId: adsunRewardBlockId });
+  if (!adsunEventsBound && typeof adsunController.addEventListener === "function") {
+    adsunController.addEventListener("onReward", () => {
+      loadWallet();
+      if (activeAdCampaignId === taskRewardCampaignId) loadAdRewardPlaceholders();
+      setAdStatus("Reward received and added to your wallet.", "success");
+    });
+    adsunController.addEventListener("onBannerNotFound", () => setAdStatus("No ad is available right now. Please try again later.", "error"));
+    adsunController.addEventListener("onNonStopShow", () => setAdStatus("Please wait a moment before requesting another ad.", "error"));
+    adsunController.addEventListener("onTooLongSession", () => setAdStatus("Your session expired. Close and reopen NairaTask in Telegram.", "error"));
+    adsunController.addEventListener("onNotSuitable", () => setAdStatus("This ad view did not pass verification, so no reward was added.", "error"));
+    adsunController.addEventListener("onSkip", () => setAdStatus("Ad closed before completion. No reward was added.", "info"));
+    adsunController.addEventListener("onError", () => setAdStatus("The ad could not load. Please try again.", "error"));
+    adsunEventsBound = true;
   }
+  return adsunController;
+}
+
+async function showAdsunRewardedAd(campaignId) {
+  const controller = initAdsunController();
+  if (!controller) throw new Error("Ad service is unavailable. Please reopen the app.");
+  const { data: attempt, error } = await supabaseClient.rpc("create_adsun_ad_attempt", { p_campaign_id: campaignId });
+  if (error) throw error;
+  if (!attempt?.success) throw new Error(attempt?.message || "This ad is not available right now.");
+  activeAdCampaignId = campaignId;
+  setAdStatus("", "info");
+  const result = await controller.show();
+  if (!result?.done) throw new Error(result?.description || "The ad was not completed.");
+  await loadWallet();
+  if (campaignId === taskRewardCampaignId) await loadAdRewardPlaceholders();
+  return result;
 }
 const $ = (id) => document.getElementById(id);
 const supabaseClient = window.supabase.createClient(CONFIG.supabaseUrl, CONFIG.supabaseKey);
@@ -63,11 +67,7 @@ const headers = {
 };
 
 function toast(message) {
-  const el = $("toast");
-  el.textContent = message;
-  el.classList.add("show");
-  clearTimeout(toast.timer);
-  toast.timer = setTimeout(() => el.classList.remove("show"), 2800);
+  // Pop-up notifications are disabled; feedback is shown inline.
 }
 
 function showApp() {
@@ -177,6 +177,8 @@ async function loadEarningsSummary() {
   }
   earningsSummary = data;
   if ($("tasksEarnedAmount")) $("tasksEarnedAmount").textContent = formatNaira(data.tasks_earned_kobo);
+  if ($("tasksPageEarned")) $("tasksPageEarned").textContent = formatNaira(data.tasks_earned_kobo);
+  if ($("tasksPageAvailable")) $("tasksPageAvailable").textContent = formatNaira(data.tasks_available_kobo);
   if ($("referralEarnedAmount")) $("referralEarnedAmount").textContent = formatNaira(data.referral_earned_kobo);
   if ($("referralEarnedNote")) $("referralEarnedNote").textContent = Number(data.referral_earned_kobo) > Number(data.referral_available_kobo)
     ? "Some rewards may still be pending or reserved" : "Approved referral rewards";
@@ -347,12 +349,8 @@ async function loadAdRewardPlaceholders() {
   const root = $("rewardedAdTasks");
   if (!root) return;
   const dailyButton = $("dailyRewardButton");
-  if (dailyButton) {
-    dailyButton.disabled = false;
-    dailyButton.textContent = "Watch ad · Claim ₦20";
-  }
+  if (dailyButton) { dailyButton.disabled = false; dailyButton.textContent = "Watch ad · Claim ₦20"; }
   root.replaceChildren();
-
   const { data: progress, error } = await supabaseClient.rpc("get_my_adsun_daily_progress");
   if (error || !progress?.success) {
     const notice = document.createElement("p");
@@ -361,17 +359,19 @@ async function loadAdRewardPlaceholders() {
     root.append(notice);
     return;
   }
-
   const completed = Math.min(5, Math.max(0, Number(progress.completed || 0)));
   const remaining = Math.max(0, 5 - completed);
   const stack = document.createElement("div");
   stack.className = "rewarded-task-stack";
-
   const heading = document.createElement("div");
   heading.className = "rewarded-task-progress";
   heading.textContent = completed + " of 5 ads completed today · " + remaining + " remaining · ₦50 per ad.";
   stack.append(heading);
-
+  const status = document.createElement("p");
+  status.id = "adTaskStatus";
+  status.className = "ad-inline-status";
+  status.hidden = true;
+  stack.append(status);
   if (remaining === 0) {
     const done = document.createElement("p");
     done.className = "inline-notice";
@@ -380,128 +380,109 @@ async function loadAdRewardPlaceholders() {
     root.append(stack);
     return;
   }
-
-  for (let i = 1; i <= remaining; i++) {
-    const adNumber = completed + i;
-    const card = document.createElement("article");
-    card.className = "task-card rewarded-task-card";
-    const icon = document.createElement("div");
-    icon.className = "task-icon rewarded-task-icon";
-    icon.textContent = String(adNumber);
-    const info = document.createElement("div");
-    info.className = "task-info";
-    const title = document.createElement("b");
-    title.textContent = "Watch & earn · Ad " + adNumber;
-    const description = document.createElement("p");
-    description.textContent = "Complete one rewarded ad to earn ₦50.";
-    info.append(title, description);
-    const reward = document.createElement("span");
-    reward.className = "task-reward";
-    reward.textContent = "₦50";
-    const action = document.createElement("button");
-    action.className = "primary-button rewarded-task-action";
-    action.type = "button";
-    action.textContent = "Watch ad";
-    action.addEventListener("click", async () => {
-      action.disabled = true;
-      action.textContent = "Loading…";
-      try {
-        await showAdsunRewardedAd(taskRewardCampaignId);
-        toast("₦50 verified. " + Math.max(0, 4 - completed) + " ad(s) left after this one.");
-      } catch (error) {
-        toast(error.message || "The ad could not be started.");
-      } finally {
-        await loadWallet();
-        await loadAdRewardPlaceholders();
-      }
-    });
-    card.append(icon, info, reward, action);
-    stack.append(card);
-  }
+  const card = document.createElement("article");
+  card.className = "task-card rewarded-task-card";
+  const icon = document.createElement("div");
+  icon.className = "task-icon rewarded-task-icon";
+  icon.textContent = "▶";
+  const info = document.createElement("div");
+  info.className = "task-info";
+  const title = document.createElement("b");
+  title.textContent = "Watch & earn · " + remaining + " ad" + (remaining === 1 ? "" : "s") + " remaining";
+  const description = document.createElement("p");
+  description.textContent = "Complete one rewarded ad to earn ₦50.";
+  info.append(title, description);
+  const reward = document.createElement("span");
+  reward.className = "task-reward";
+  reward.textContent = "₦50";
+  const action = document.createElement("button");
+  action.className = "primary-button rewarded-task-action";
+  action.type = "button";
+  action.textContent = "Watch ad";
+  action.addEventListener("click", async () => {
+    action.disabled = true;
+    try { await showAdsunRewardedAd(taskRewardCampaignId); }
+    catch (error) {
+      const notice = $("adTaskStatus");
+      if (notice) { notice.textContent = error.message || "The ad could not be started."; notice.hidden = false; notice.dataset.state = "error"; }
+    } finally {
+      action.disabled = false;
+      await loadWallet();
+      await loadAdRewardPlaceholders();
+    }
+  });
+  card.append(icon, info, reward, action);
+  stack.append(card);
   root.append(stack);
 }
 
-function renderEmptyTasks(message) {
-  const target = $("taskList");
-  const empty = document.createElement("div");
-  empty.className = "empty-state";
-  empty.textContent = message;
-  target.replaceChildren(empty);
+function makeTaskCard(task) {
+  const card = document.createElement("article");
+  card.className = "task-card";
+  const icon = document.createElement("div");
+  icon.className = "task-icon";
+  const icons = { telegram: "✈", whatsapp: "◉", rewarded_ad: "▶", instant_link: "↗", sponsor: "★" };
+  icon.textContent = icons[task.category] || "↗";
+  const info = document.createElement("div");
+  info.className = "task-info";
+  const title = document.createElement("b");
+  title.textContent = task.title;
+  const description = document.createElement("p");
+  description.textContent = task.description || "Open for task instructions.";
+  info.append(title, description);
+  const reward = document.createElement("span");
+  reward.className = "task-reward";
+  reward.textContent = "₦" + (Number(task.reward_kobo || 0) / 100).toLocaleString("en-NG", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  card.append(icon, info, reward);
+  card.addEventListener("click", () => {
+    if (task.destination_url) {
+      const tg = window.Telegram && window.Telegram.WebApp;
+      if (tg && typeof tg.openLink === "function") tg.openLink(task.destination_url);
+      else window.open(task.destination_url, "_blank", "noopener,noreferrer");
+    } else {
+      const notice = document.getElementById("taskActionNotice");
+      if (notice) notice.textContent = task.proof_instructions || "Task instructions have not been added yet.";
+    }
+  });
+  return card;
 }
 
 async function loadTasks() {
   const target = $("taskList");
+  const preview = $("homeTaskPreview");
   try {
     const query = new URLSearchParams({
       select: "id,title,description,category,reward_kobo,destination_url,proof_type,proof_instructions,status,starts_at,ends_at",
-      status: "eq.published",
-      order: "created_at.desc",
-      limit: "12"
+      status: "eq.published", order: "created_at.desc", limit: "12"
     });
-    const response = await fetch(
-      CONFIG.supabaseUrl + "/rest/v1/tasks?" + query.toString(),
-      { headers }
-    );
-
-    if (!response.ok) {
-      throw new Error("Task service returned " + response.status);
-    }
-
+    const response = await fetch(CONFIG.supabaseUrl + "/rest/v1/tasks?" + query.toString(), { headers });
+    if (!response.ok) throw new Error("Task service returned " + response.status);
     const tasks = await response.json();
     target.replaceChildren();
-
+    if (preview) preview.replaceChildren();
     if (!tasks.length) {
       renderEmptyTasks("No tasks have been published yet. New tasks will appear here when the administrator publishes them.");
+      if (preview) {
+        const empty = document.createElement("p");
+        empty.className = "muted";
+        empty.textContent = "New tasks will appear here when they are published.";
+        preview.append(empty);
+      }
       return;
     }
-
-    for (const task of tasks) {
-      const card = document.createElement("article");
-      card.className = "task-card";
-
-      const icon = document.createElement("div");
-      icon.className = "task-icon";
-      const icons = {
-        telegram: "✈",
-        whatsapp: "◉",
-        rewarded_ad: "▶",
-        instant_link: "↗",
-        sponsor: "★"
-      };
-      icon.textContent = icons[task.category] || "↗";
-
-      const info = document.createElement("div");
-      info.className = "task-info";
-      const title = document.createElement("b");
-      title.textContent = task.title;
-      const description = document.createElement("p");
-      description.textContent = task.description || "Open for task instructions.";
-      info.append(title, description);
-
-      const reward = document.createElement("span");
-      reward.className = "task-reward";
-      reward.textContent = "₦" + (Number(task.reward_kobo || 0) / 100).toLocaleString("en-NG", {
-        minimumFractionDigits: 2,
-        maximumFractionDigits: 2
-      });
-
-      card.append(icon, info, reward);
-      card.addEventListener("click", () => {
-        if (task.destination_url) {
-          const tg = window.Telegram && window.Telegram.WebApp;
-          if (tg && typeof tg.openLink === "function") {
-            tg.openLink(task.destination_url);
-          } else {
-            window.open(task.destination_url, "_blank", "noopener,noreferrer");
-          }
-        } else {
-          toast(task.proof_instructions || "Task instructions have not been added yet.");
-        }
-      });
-      target.append(card);
+    tasks.forEach(task => target.append(makeTaskCard(task)));
+    if (preview) {
+      tasks.slice(0, 3).forEach(task => preview.append(makeTaskCard(task)));
+      const more = document.createElement("button");
+      more.type = "button";
+      more.className = "text-link-button";
+      more.textContent = "View more tasks →";
+      more.addEventListener("click", () => showPage("tasks"));
+      preview.append(more);
     }
   } catch (error) {
     renderEmptyTasks("Tasks are temporarily unavailable. Please try again later.");
+    if (preview) preview.textContent = "Tasks are temporarily unavailable. Please try again shortly.";
     console.error("NairaTask task loading:", error);
   }
 }
@@ -575,19 +556,24 @@ $("bankDetailsForm").addEventListener("submit",async event=>{
 
 $("dailyRewardButton").addEventListener("click", async () => {
   const button = $("dailyRewardButton");
-  if (!dailyRewardCampaignId) { toast("The daily rewarded ad is not available right now."); return; }
+  const status = $("dailyRewardStatus");
+  if (!dailyRewardCampaignId) {
+    if (status) { status.textContent = "The daily reward is unavailable right now."; status.hidden = false; }
+    return;
+  }
   button.disabled = true;
-  button.textContent = "Loading ad…";
   try {
     await showAdsunRewardedAd(dailyRewardCampaignId);
-    toast("Daily ad completed. Your ₦20 reward will appear after server verification.");
+    if (status) { status.textContent = "Your ₦20 daily reward has been verified and added."; status.hidden = false; status.dataset.state = "success"; }
   } catch (error) {
-    toast(error.message || "The daily ad could not be started.");
+    if (status) { status.textContent = error.message || "The daily ad could not be started."; status.hidden = false; status.dataset.state = "error"; }
   } finally {
     button.disabled = false;
     button.textContent = "Watch ad · Claim ₦20";
+    await loadWallet();
   }
 });
+
 $("promoButton").addEventListener("click", async () => {
   const button = $("promoButton");
   const code = $("promoInput").value.trim().toUpperCase();
@@ -635,6 +621,7 @@ $("promoInput").addEventListener("input", (event) => {
   }
 
   await verifyTelegram();
+  initAdsunController();
   await loadTasks();
   await loadAdRewardPlaceholders();
   await loadReferralSummary();
