@@ -149,14 +149,15 @@ async function verifyTelegram() {
         if (referralResult?.success) toast("Invite code applied successfully.");
       }
     }
-    await loadReferralSummary();
     setNotice(
       "Account securely connected",
       "Your Telegram identity is verified and your NairaTask account is signed in."
     );
-    await loadWallet();
-    const { data: adminAccess } = await supabaseClient.functions.invoke("admin-check");
-    if (adminAccess?.isAdmin) $("adminLink").classList.remove("hidden");
+    // Load secondary account data in the background; never block the Home screen.
+    Promise.allSettled([loadReferralSummary(), loadWallet()]);
+    supabaseClient.functions.invoke("admin-check").then(({ data: adminAccess }) => {
+      if (adminAccess?.isAdmin) $("adminLink").classList.remove("hidden");
+    }).catch(() => {});
   } catch (error) {
     setNotice(
       "Identity verification needs attention",
@@ -606,21 +607,33 @@ $("promoInput").addEventListener("input", (event) => {
   $("promoButton").disabled = !event.target.value.trim();
 });
 
-(async function init() {
+(function init() {
   const tg = window.Telegram && window.Telegram.WebApp;
   if (tg) {
     try {
       tg.setHeaderColor("#071b14");
       tg.setBackgroundColor("#071b14");
+      tg.ready();
+      tg.expand();
     } catch (_) {}
   }
 
-  await verifyTelegram();
+  // Reveal the Home screen immediately. No intro animation or network wait.
+  $("splash").classList.add("hidden");
+  $("intro").classList.add("hidden");
+  $("app").classList.remove("hidden");
+
+  // Authentication and page data load concurrently after the UI is visible.
   initAdsunController();
-  await loadTasks();
-  await loadAdRewardPlaceholders();
-  await loadReferralSummary();
-  $("walletBalanceAmount").textContent=$("balanceAmount").textContent;
-  $("walletBalanceNote").textContent=$("balanceNote").textContent;
-  setTimeout(playIntro, 350);
+  const authReady = verifyTelegram();
+  Promise.resolve(authReady).then(() => {
+    $("walletBalanceAmount").textContent = $("balanceAmount").textContent;
+    $("walletBalanceNote").textContent = $("balanceNote").textContent;
+    return Promise.allSettled([
+      loadTasks(),
+      loadAdRewardPlaceholders(),
+      loadWallet(),
+      loadReferralSummary()
+    ]);
+  }).catch(error => console.error("NairaTask startup:", error));
 })();
