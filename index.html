@@ -12,20 +12,33 @@
     <article class="earning-card task-earning"><span>🎯</span><small>MADE FROM TASKS</small><strong id="tasksEarnedAmount">₦0.00</strong><p>Task rewards + daily check-ins</p></article>
     <article class="earning-card referral-earning"><span>🎁</span><small>MADE FROM REFERRALS</small><strong id="referralEarnedAmount">₦0.00</strong><p id="referralEarnedNote">Includes pending rewards</p></article>
   </section>
+  <section class="home-task-panel">
+    <div class="section-heading"><div><p class="eyebrow">🎯 QUICK TASKS</p><h2>Earn from tasks</h2></div><button class="text-link-button" type="button" data-page="tasks">View more →</button></div>
+    <div id="homeTaskPreview" class="home-task-preview"><div class="skeleton"></div></div>
+  </section>
+  <section class="home-referral-note">
+    <div class="referral-note-icon">🎁</div>
+    <div><b>Invite friends and earn ₦100</b><p>Share your referral link. You earn when a friend meets the qualifying requirements.</p></div>
+    <button type="button" class="text-link-button" data-page="invite">View →</button>
+  </section>
   <div class="home-section-head"><div><p class="eyebrow">🚀 GET STARTED</p><h2>Make today count</h2></div></div>
   <div class="home-shortcuts">
     <button class="shortcut-card" data-page="tasks"><span class="shortcut-emoji">🎯</span><b>Explore tasks</b><small>Find new ways to earn</small><span class="shortcut-arrow">↗</span></button>
     <button class="shortcut-card" data-page="invite"><span class="shortcut-emoji">🎁</span><b>Invite friends</b><small>Share your invite link</small><span class="shortcut-arrow">↗</span></button>
     <button class="shortcut-card" data-page="wallet"><span class="shortcut-emoji">💳</span><b>Bank details</b><small>Set up your payout info</small><span class="shortcut-arrow">↗</span></button>
   </div>
-  <section class="daily-card"><div class="daily-sticker">🌱</div><div><p class="eyebrow">DAILY CHECK-IN</p><h3>A little progress every day</h3><p>Watch one verified rewarded ad to unlock your daily check-in.</p></div><button id="dailyRewardButton" class="daily-button" disabled>Daily reward unavailable</button></section>
+  <section class="daily-card"><div class="daily-sticker">🌱</div><div><p class="eyebrow">DAILY CHECK-IN</p><h3>A little progress every day</h3><p>Watch one verified rewarded ad to unlock your daily check-in.</p></div><button id="dailyRewardButton" class="daily-button" disabled>Daily reward unavailable</button><p id="dailyRewardStatus" class="ad-inline-status" hidden aria-live="polite"></p></section>
   <section class="promo-card"><div class="promo-copy"><span class="promo-sticker">🎟️</span><div><p class="eyebrow">GOT A CODE?</p><h3>Redeem your promo</h3><p>Enter an active promo code to claim a reward.</p></div></div><div class="promo-form"><input id="promoInput" type="text" placeholder="Enter promo code" maxlength="40" autocomplete="off"><button id="promoButton" disabled>Redeem</button></div><p class="inline-notice" id="promoNotice">Sign in through Telegram to redeem a promo code.</p></section>
   <section class="notice-card" id="setupNotice"><span class="notice-symbol">✦</span><div><b>Account setup in progress</b><p>Telegram identity is being verified. Wallet credits and reward claims stay locked until secure sign-in is ready.</p></div></section>
 </section>
 <section class="page-view" id="tasksPage" data-view="tasks">
   <div class="page-intro"><span class="page-sticker">🎯</span><p class="eyebrow">YOUR NEXT OPPORTUNITY</p><h1>Explore tasks</h1><p>Choose a task, follow the instructions and build your rewards.</p></div>
+  <section class="tasks-page-balance">
+    <div><small>TASKS EARNINGS</small><strong id="tasksPageEarned">₦0.00</strong><span>Total earned from tasks</span></div>
+    <div><small>AVAILABLE</small><strong id="tasksPageAvailable">₦0.00</strong><span>Available task balance</span></div>
+  </section>
   <div class="section-heading"><div><p class="eyebrow">AVAILABLE OPPORTUNITIES</p><h2>Tasks for you</h2></div><span class="section-pill">LIVE TASKS</span></div>
-  <div class="section-heading"><div><p class="eyebrow">WATCH &amp; EARN</p><h2>Rewarded ad tasks</h2></div></div><div id="rewardedAdTasks" class="task-list"><div class="skeleton"></div></div><div class="section-heading" style="margin-top:22px"><div><p class="eyebrow">OTHER OPPORTUNITIES</p><h2>Community tasks</h2></div></div><div id="taskList" class="task-list"><div class="skeleton"></div><div class="skeleton"></div></div>
+  <div class="section-heading"><div><p class="eyebrow">WATCH &amp; EARN</p><h2>Rewarded ad tasks</h2></div></div><div id="rewardedAdTasks" class="task-list"><div class="skeleton"></div></div><p id="adTaskStatus" class="ad-inline-status" hidden aria-live="polite"></p><div class="section-heading" style="margin-top:22px"><div><p class="eyebrow">OTHER OPPORTUNITIES</p><h2>Community tasks</h2></div></div><div id="taskList" class="task-list"><div class="skeleton"></div><div class="skeleton"></div></div>
 </section>
 <section class="page-view" id="invitePage" data-view="invite">
   <div class="page-intro"><span class="page-sticker">🎁</span><p class="eyebrow">GROW YOUR COMMUNITY</p><h1>Invite &amp; earn</h1><p>Share NairaTask with friends and track your referral progress.</p></div>
