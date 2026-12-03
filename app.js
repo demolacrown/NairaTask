@@ -367,11 +367,6 @@ async function loadAdRewardPlaceholders() {
   heading.className = "rewarded-task-progress";
   heading.textContent = completed + " of 5 ads completed today · " + remaining + " remaining · ₦50 per ad.";
   stack.append(heading);
-  const status = document.createElement("p");
-  status.id = "adTaskStatus";
-  status.className = "ad-inline-status";
-  status.hidden = true;
-  stack.append(status);
   if (remaining === 0) {
     const done = document.createElement("p");
     done.className = "inline-notice";
