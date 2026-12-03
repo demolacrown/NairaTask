@@ -14,14 +14,14 @@ let activeAdCampaignId = null;
 let adsunEventsBound = false;
 
 function setAdStatus(message, kind = "info") {
-  ["adTaskStatus", "dailyRewardStatus"].forEach(id => {
-    const node = document.getElementById(id);
-    if (node) {
-      node.textContent = message || "";
-      node.dataset.state = kind;
-      node.hidden = !message;
-    }
-  });
+  const activePage = document.querySelector(".page-view.active");
+  const targetId = activePage?.id === "tasksPage" ? "adTaskStatus" : "dailyRewardStatus";
+  const node = document.getElementById(targetId);
+  if (node) {
+    node.textContent = message || "";
+    node.dataset.state = kind;
+    node.hidden = !message;
+  }
 }
 
 function initAdsunController() {
